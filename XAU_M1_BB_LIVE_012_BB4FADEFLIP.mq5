@@ -160,6 +160,15 @@ input double MaxR_Points        = 1000;  // Max signal-candle body (points) to t
 input bool   UseBodyTouchTrend  = false; // REJECTED (2026-11-30): 4-period test (2025/Q1 2026/4-10월 2026/11월 2026) vs the CONFIRMED body=fade baseline -- body=trend lost on NET/PF/RF/Sharpe in ALL FOUR periods (2025 even flips to a loss: $410->-$1,297; Q1 $41,947->$34,309; 4-10월 $21,437->$19,223; 11월 $1,075->$871; 4-period total $64,869->$53,106, -18.1%). Body touch (close also beyond BB4) stays a FADE; wick-only touch stays TREND -- this input is kept only so the rejected variant can be re-run for reference, default false
 input bool   UseBodyDeepPenetrationTrend = false; // REJECTED, no clear edge found (2026-11-30): a NARROWER version of UseBodyTouchTrend's (rejected) idea -- only flips a body touch to TREND when the close penetrates PAST the BB4 band by at least BodyPenetrationTrendFraction of the candle's own body (R); a body touch that penetrates LESS than that stays the CONFIRMED fade. Swept BodyPenetrationTrendFraction=0.5/0.7 across the 4-period set: 0.5 was net -2.5% total (2025 flips to a small loss: $410->-$86); 0.7 is net -0.5% (near wash) but the per-period wins/losses just shuffle around (2025/4-10월 improve, Q1/11월 worsen -- no consistent direction). Wick-only touch is unaffected either way (stays trend). Independent of UseBodyTouchTrend -- test one at a time; default false, CONFIRMED body=fade stays the baseline (TEST, untested, user-specified logic)
 input double BodyPenetrationTrendFraction = 0.5; // fraction of the candle body (R) that must lie PAST the BB4 band line for UseBodyDeepPenetrationTrend to flip that body touch to trend, e.g. 0.5 = "pierced at least half the body". Swept 0.5 (net -2.5%) and 0.7 (net -0.5%, no consistent per-period direction) -- neither beat the CONFIRMED body=fade baseline, see UseBodyDeepPenetrationTrend (TEST, untested, user-specified logic)
+
+input group "=== Stochastic(17,3,3) 70/30 experiments (NEW 2026-11-30, per user request). Direction mapping (user-confirmed): %K>=StochOverbought (overbought) -> SELL, %K<=StochOversold (oversold) -> BUY -- a reversal/fade read, not trend. Read on the SAME closed signal candle (shift=1) as the rest of this signal. Neutral zone (between the two levels): BOTH features below fall back to the existing body=fade/wick=trend direction, per user's own answer ==="
+input int    StochKPeriod       = 17;   // %K period (TEST, untested, user-specified logic)
+input int    StochDPeriod       = 3;    // %D period (TEST, untested, user-specified logic)
+input int    StochSlowing       = 3;    // Slowing (TEST, untested, user-specified logic)
+input double StochOverbought    = 70.0; // %K at or above this = overbought -> SELL bias (TEST, untested, user-specified logic)
+input double StochOversold      = 30.0; // %K at or below this = oversold -> BUY bias (TEST, untested, user-specified logic)
+input bool   UseStochAndGate    = false; // Experiment #1: ADDITIONAL requirement on top of the existing body=fade/wick=trend direction -- skip the signal if Stochastic has a clear overbought/oversold reading that DISAGREES with the already-decided dir. If Stochastic is in the neutral zone, this gate does nothing (existing dir passes through unchanged, per user request) (TEST, untested, user-specified logic)
+input bool   UseStochOnlyDirection = false; // Experiment #2: once ANY BB4 touch fires (body OR wick, the touch-type distinction is IGNORED), direction is decided PURELY by Stochastic's overbought/oversold reading instead of body=fade/wick=trend. Falls back to the existing body=fade/wick=trend direction while Stochastic is in the neutral zone (per user request). Independent of UseStochAndGate and of UseBodyTouchTrend/UseBodyDeepPenetrationTrend -- test ONE experiment at a time (TEST, untested, user-specified logic)
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
@@ -190,7 +199,7 @@ input double TrailTPDistanceR   = 0.01; // Distance maintained between price and
 input double MinCushionPointsStop = 20; // Floor under TrailStopDistanceR*R, in absolute points (CONFIRMED, see header)
 input double MinCushionPointsTP   = 16; // Floor under TrailTPDistanceR*R, in absolute points (CONFIRMED, see header)
 
-int hBB20=INVALID_HANDLE,hBB4=INVALID_HANDLE;
+int hBB20=INVALID_HANDLE,hBB4=INVALID_HANDLE,hStoch=INVALID_HANDLE;
 datetime last_m1_bar=0;
 int f_log=INVALID_HANDLE;
 
@@ -609,6 +618,40 @@ void CheckNewM1Bar()
             ? (candleDir==+1?"BB4BODY_TREND_BULL":"BB4BODY_TREND_BEAR")
             : (candleDir==+1?"BB4WICK_TREND_BULL":"BB4WICK_TREND_BEAR")));
 
+   // Stochastic(17,3,3) 70/30 experiments (NEW 2026-11-30, per user request):
+   // read the MAIN (%K) buffer on the SAME closed signal candle (shift=1) as
+   // the rest of this signal. stochDir: +1=oversold(BUY bias, reversal up),
+   // -1=overbought(SELL bias, reversal down), 0=neutral zone (user-confirmed
+   // mapping). Only computed when at least one of the two flags below needs it.
+   int stochDir=0;
+   if(UseStochAndGate || UseStochOnlyDirection)
+   {
+      double kbuf[1];
+      if(CopyBuffer(hStoch,0,1,1,kbuf)==1)
+      {
+         if(kbuf[0]>=StochOverbought) stochDir=-1;
+         else if(kbuf[0]<=StochOversold) stochDir=+1;
+      }
+   }
+
+   // Experiment #2: once ANY BB4 touch fires, decide dir PURELY by Stochastic
+   // (ignoring the body/wick distinction above) whenever it has a clear
+   // reading -- falls back to the existing body/wick-decided dir while neutral.
+   if(UseStochOnlyDirection && stochDir!=0)
+   {
+      dir=stochDir;
+      tag=(stochDir==+1?"STOCH_ONLY_BUY":"STOCH_ONLY_SELL");
+   }
+
+   // Experiment #1: ADDITIONAL requirement -- skip if Stochastic has a clear
+   // reading that disagrees with the (possibly already Stochastic-decided,
+   // see above) dir. Does nothing while Stochastic is neutral.
+   if(UseStochAndGate && stochDir!=0 && stochDir!=dir)
+   {
+      Log("SIGNAL_SKIPPED","Stochastic(17,3,3) disagrees with decided dir="+(dir==1?"BUY":"SELL")+" -- UseStochAndGate");
+      return;
+   }
+
    Log("SIGNAL","BB4-only "+(candleDir==1?"BULL":"BEAR")+" candle | R="+DoubleToString(R,_Digits)+
        " | touch="+(bodyTouchBB4?"BODY":"WICK")+" | decided dir="+(dir==1?"BUY":"SELL")+" | "+tag);
    OpenTrade(dir,R,tag);
@@ -618,7 +661,8 @@ int OnInit()
 {
    hBB20=iBands(_Symbol,Timeframe,20,0,2.0,PRICE_CLOSE);
    hBB4 =iBands(_Symbol,Timeframe,4,0,4.0,PRICE_OPEN);
-   if(hBB20==INVALID_HANDLE || hBB4==INVALID_HANDLE) return INIT_FAILED;
+   hStoch=iStochastic(_Symbol,Timeframe,StochKPeriod,StochDPeriod,StochSlowing,MODE_SMA,STO_LOWHIGH);
+   if(hBB20==INVALID_HANDLE || hBB4==INVALID_HANDLE || hStoch==INVALID_HANDLE) return INIT_FAILED;
 
    f_log=FileOpen("XAU_M1_BB_LIVE_012_BB4FADEFLIP_LOG.csv",FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_SHARE_READ,',');
    if(f_log!=INVALID_HANDLE)
@@ -636,6 +680,9 @@ int OnInit()
        " | UseMaxRFilter="+(UseMaxRFilter?"true":"false")+" MaxR_Points="+DoubleToString(MaxR_Points,1)+
        " | UseBodyTouchTrend="+(UseBodyTouchTrend?"true":"false")+
        " | UseBodyDeepPenetrationTrend="+(UseBodyDeepPenetrationTrend?"true":"false")+" BodyPenetrationTrendFraction="+DoubleToString(BodyPenetrationTrendFraction,2)+
+       " | StochKPeriod="+IntegerToString(StochKPeriod)+" StochDPeriod="+IntegerToString(StochDPeriod)+" StochSlowing="+IntegerToString(StochSlowing)+
+       " StochOverbought="+DoubleToString(StochOverbought,1)+" StochOversold="+DoubleToString(StochOversold,1)+
+       " UseStochAndGate="+(UseStochAndGate?"true":"false")+" UseStochOnlyDirection="+(UseStochOnlyDirection?"true":"false")+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+
        " SkipHourEntryKST="+(SkipHourEntryKST?"true":"false")+
        " | SkipHourStartServer="+IntegerToString(SkipHourStartServer)+" SkipHourEndServer="+IntegerToString(SkipHourEndServer)+
@@ -657,6 +704,7 @@ void OnDeinit(const int reason)
    if(f_log!=INVALID_HANDLE){ FileFlush(f_log); FileClose(f_log); }
    if(hBB20!=INVALID_HANDLE) IndicatorRelease(hBB20);
    if(hBB4!=INVALID_HANDLE)  IndicatorRelease(hBB4);
+   if(hStoch!=INVALID_HANDLE) IndicatorRelease(hStoch);
 }
 
 // Sums profit+swap+commission across EVERY deal belonging to a closed
