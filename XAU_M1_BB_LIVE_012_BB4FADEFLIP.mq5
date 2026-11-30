@@ -158,6 +158,8 @@ input double BB4OnlyMinR_Points = 350;  // Min signal-candle body (points) to tr
 input bool   UseMaxRFilter      = false; // Skip signals (BUY or SELL) whose R exceeds MaxR_Points (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
 input double MaxR_Points        = 1000;  // Max signal-candle body (points) to trade when UseMaxRFilter=true (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
 input bool   UseBodyTouchTrend  = false; // REJECTED (2026-11-30): 4-period test (2025/Q1 2026/4-10월 2026/11월 2026) vs the CONFIRMED body=fade baseline -- body=trend lost on NET/PF/RF/Sharpe in ALL FOUR periods (2025 even flips to a loss: $410->-$1,297; Q1 $41,947->$34,309; 4-10월 $21,437->$19,223; 11월 $1,075->$871; 4-period total $64,869->$53,106, -18.1%). Body touch (close also beyond BB4) stays a FADE; wick-only touch stays TREND -- this input is kept only so the rejected variant can be re-run for reference, default false
+input bool   UseBodyDeepPenetrationTrend = false; // NEW 2026-11-30, per user request: a NARROWER version of UseBodyTouchTrend's (rejected) idea -- only flips a body touch to TREND when the close penetrates PAST the BB4 band by at least BodyPenetrationTrendFraction of the candle's own body (R); a body touch that penetrates LESS than that stays the CONFIRMED fade. Wick-only touch is unaffected either way (stays trend). Independent of UseBodyTouchTrend -- test one at a time (TEST, untested, user-specified logic)
+input double BodyPenetrationTrendFraction = 0.5; // fraction of the candle body (R) that must lie PAST the BB4 band line for UseBodyDeepPenetrationTrend to flip that body touch to trend, e.g. 0.5 = "pierced at least half the body" (TEST, untested, user-specified logic)
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
@@ -593,13 +595,19 @@ void CheckNewM1Bar()
    // BODY vs WICK touch: the discriminator is whether the CLOSE (body), not
    // just the wick, also closed beyond BB4.
    bool bodyTouchBB4=(candleDir==+1) ? (c>=up4[0]) : (c<=lo4[0]);
-   bool bodyFades=bodyTouchBB4 && !UseBodyTouchTrend; // CONFIRMED: body->fade, wick-only->trend; UseBodyTouchTrend flips body to trend too (TEST)
+   // How far the close penetrated PAST the band, as a fraction of the whole
+   // candle body (R) -- used only by UseBodyDeepPenetrationTrend.
+   double penetration=(candleDir==+1) ? (c-up4[0]) : (lo4[0]-c);
+   bool bodyDeepPenetration=bodyTouchBB4 && UseBodyDeepPenetrationTrend && (penetration>=R*BodyPenetrationTrendFraction);
+   bool bodyFades=bodyTouchBB4 && !UseBodyTouchTrend && !bodyDeepPenetration; // CONFIRMED: body->fade, wick-only->trend; UseBodyTouchTrend flips body to trend too (REJECTED); UseBodyDeepPenetrationTrend flips only DEEP body touches to trend (TEST)
    int dir=bodyFades ? -candleDir : candleDir;
    string tag=bodyFades
       ? (candleDir==+1?"BB4BODY_FADE_BULL":"BB4BODY_FADE_BEAR")
-      : (bodyTouchBB4
-         ? (candleDir==+1?"BB4BODY_TREND_BULL":"BB4BODY_TREND_BEAR")
-         : (candleDir==+1?"BB4WICK_TREND_BULL":"BB4WICK_TREND_BEAR"));
+      : (bodyDeepPenetration
+         ? (candleDir==+1?"BB4BODY_DEEPTREND_BULL":"BB4BODY_DEEPTREND_BEAR")
+         : (bodyTouchBB4
+            ? (candleDir==+1?"BB4BODY_TREND_BULL":"BB4BODY_TREND_BEAR")
+            : (candleDir==+1?"BB4WICK_TREND_BULL":"BB4WICK_TREND_BEAR")));
 
    Log("SIGNAL","BB4-only "+(candleDir==1?"BULL":"BEAR")+" candle | R="+DoubleToString(R,_Digits)+
        " | touch="+(bodyTouchBB4?"BODY":"WICK")+" | decided dir="+(dir==1?"BUY":"SELL")+" | "+tag);
@@ -627,6 +635,7 @@ int OnInit()
        " | TP_R="+DoubleToString(TP_R,2)+" | BB4OnlyMinR_Points="+DoubleToString(BB4OnlyMinR_Points,1)+
        " | UseMaxRFilter="+(UseMaxRFilter?"true":"false")+" MaxR_Points="+DoubleToString(MaxR_Points,1)+
        " | UseBodyTouchTrend="+(UseBodyTouchTrend?"true":"false")+
+       " | UseBodyDeepPenetrationTrend="+(UseBodyDeepPenetrationTrend?"true":"false")+" BodyPenetrationTrendFraction="+DoubleToString(BodyPenetrationTrendFraction,2)+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+
        " SkipHourEntryKST="+(SkipHourEntryKST?"true":"false")+
        " | SkipHourStartServer="+IntegerToString(SkipHourStartServer)+" SkipHourEndServer="+IntegerToString(SkipHourEndServer)+
