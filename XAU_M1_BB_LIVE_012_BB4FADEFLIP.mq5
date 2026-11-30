@@ -157,6 +157,7 @@ input double TP_R               = 0.5; // Take profit (R) (structurally inert on
 input double BB4OnlyMinR_Points = 350;  // Min signal-candle body (points) to trade (CONFIRMED, revised from 300, see header)
 input bool   UseMaxRFilter      = false; // Skip signals (BUY or SELL) whose R exceeds MaxR_Points (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
 input double MaxR_Points        = 1000;  // Max signal-candle body (points) to trade when UseMaxRFilter=true (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
+input bool   UseBodyTouchTrend  = false; // NEW 2026-11-30, per user request: flips the BODY-touch case (close also beyond BB4) to TREND (same direction as the signal candle) instead of the CONFIRMED fade -- wick-only touch is left UNCHANGED (stays trend either way, same as now). Tests whether trend-following BOTH touch types beats the current body=fade/wick=trend split (TEST, untested, user-specified logic)
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
@@ -592,10 +593,13 @@ void CheckNewM1Bar()
    // BODY vs WICK touch: the discriminator is whether the CLOSE (body), not
    // just the wick, also closed beyond BB4.
    bool bodyTouchBB4=(candleDir==+1) ? (c>=up4[0]) : (c<=lo4[0]);
-   int dir=bodyTouchBB4 ? -candleDir : candleDir; // FLIPPED: body->fade, wick-only->trend
-   string tag=bodyTouchBB4
+   bool bodyFades=bodyTouchBB4 && !UseBodyTouchTrend; // CONFIRMED: body->fade, wick-only->trend; UseBodyTouchTrend flips body to trend too (TEST)
+   int dir=bodyFades ? -candleDir : candleDir;
+   string tag=bodyFades
       ? (candleDir==+1?"BB4BODY_FADE_BULL":"BB4BODY_FADE_BEAR")
-      : (candleDir==+1?"BB4WICK_TREND_BULL":"BB4WICK_TREND_BEAR");
+      : (bodyTouchBB4
+         ? (candleDir==+1?"BB4BODY_TREND_BULL":"BB4BODY_TREND_BEAR")
+         : (candleDir==+1?"BB4WICK_TREND_BULL":"BB4WICK_TREND_BEAR"));
 
    Log("SIGNAL","BB4-only "+(candleDir==1?"BULL":"BEAR")+" candle | R="+DoubleToString(R,_Digits)+
        " | touch="+(bodyTouchBB4?"BODY":"WICK")+" | decided dir="+(dir==1?"BUY":"SELL")+" | "+tag);
@@ -622,6 +626,7 @@ int OnInit()
    Log("START",string("TF=")+EnumToString(Timeframe)+" | SL_R="+DoubleToString(SL_R,2)+
        " | TP_R="+DoubleToString(TP_R,2)+" | BB4OnlyMinR_Points="+DoubleToString(BB4OnlyMinR_Points,1)+
        " | UseMaxRFilter="+(UseMaxRFilter?"true":"false")+" MaxR_Points="+DoubleToString(MaxR_Points,1)+
+       " | UseBodyTouchTrend="+(UseBodyTouchTrend?"true":"false")+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+
        " SkipHourEntryKST="+(SkipHourEntryKST?"true":"false")+
        " | SkipHourStartServer="+IntegerToString(SkipHourStartServer)+" SkipHourEndServer="+IntegerToString(SkipHourEndServer)+

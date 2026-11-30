@@ -5,6 +5,7 @@ TP_R=0.5
 BB4OnlyMinR_Points=350
 UseMaxRFilter=false
 MaxR_Points=1000
+UseBodyTouchTrend=false
 MagicNumber=95016122
 MaxDeviationPts=50
 EnableLiveOrders=true
