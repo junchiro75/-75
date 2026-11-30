@@ -157,7 +157,7 @@ input double TP_R               = 0.5; // Take profit (R) (structurally inert on
 input double BB4OnlyMinR_Points = 350;  // Min signal-candle body (points) to trade (CONFIRMED, revised from 300, see header)
 input bool   UseMaxRFilter      = false; // Skip signals (BUY or SELL) whose R exceeds MaxR_Points (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
 input double MaxR_Points        = 1000;  // Max signal-candle body (points) to trade when UseMaxRFilter=true (NEW, ported from 006_TIGHTTRAIL, UNTESTED on this file)
-input bool   UseBodyTouchTrend  = false; // NEW 2026-11-30, per user request: flips the BODY-touch case (close also beyond BB4) to TREND (same direction as the signal candle) instead of the CONFIRMED fade -- wick-only touch is left UNCHANGED (stays trend either way, same as now). Tests whether trend-following BOTH touch types beats the current body=fade/wick=trend split (TEST, untested, user-specified logic)
+input bool   UseBodyTouchTrend  = false; // REJECTED (2026-11-30): 4-period test (2025/Q1 2026/4-10월 2026/11월 2026) vs the CONFIRMED body=fade baseline -- body=trend lost on NET/PF/RF/Sharpe in ALL FOUR periods (2025 even flips to a loss: $410->-$1,297; Q1 $41,947->$34,309; 4-10월 $21,437->$19,223; 11월 $1,075->$871; 4-period total $64,869->$53,106, -18.1%). Body touch (close also beyond BB4) stays a FADE; wick-only touch stays TREND -- this input is kept only so the rejected variant can be re-run for reference, default false
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
