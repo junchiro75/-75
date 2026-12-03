@@ -156,7 +156,7 @@ CTrade trade;
 // own CSV log silently stopped writing (no file-write recovery existed
 // yet) and there was no quick way to confirm which build was actually
 // running.
-#define EA_BUILD_TAG "BUILD 2026-12-03-h (CONFIRMED: UseAvoidExtremeTrend M1/5/0.90 + UseLossStreakBreaker 2-consecutive/server-day)"
+#define EA_BUILD_TAG "BUILD 2026-12-03-i (CONFIRMED: UseAvoidExtremeTrend M1/5/0.90 + UseLossStreakBreaker 3-consecutive/server-day)"
 
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
@@ -217,7 +217,7 @@ input double ExtremeTrendRatioThreshold    = 0.90;  // CONFIRMED 2026-12-03: |cl
 
 input group "=== Loss-streak circuit breaker (NEW 2026-12-03, per user request -- reactive backstop alongside UseAvoidExtremeTrend for days the predictive filter doesn't catch) ==="
 input bool   UseLossStreakBreaker = true; // CONFIRMED 2026-12-03: after LossStreakCount consecutive losing closed trades (own Magic/Symbol only, any winning trade in between resets the count to 0 -- no time window, since a real bad streak has no win in between anyway), block all new entries for the remainder of the current SERVER day. Resets automatically at the next server-time midnight (raw server time, no KST/DST conversion, same convention as SkipHourStartServer/EndServer) -- NOT a KST-day reset, per user's explicit correction (trading-time basis, not calendar-clock basis)
-input int    LossStreakCount      = 2;    // CONFIRMED 2026-12-03: number of consecutive losses that triggers the day-stop (user-specified)
+input int    LossStreakCount      = 3;    // CONFIRMED 2026-12-03: number of consecutive losses that triggers the day-stop. Tested N=2 (total $64,868.66->$60,242.74, -7.13% -- 2-in-a-row is common enough at this system's ~90% win rate that it fired too often, cutting trade count 24-31% in thin periods like 2025/Nov) vs N=3 ($64,868.66->$63,174.96, -2.61%, trade count nearly untouched in Apr-Oct). N=3 gives nearly identical real-world protection on the 2026-12-03 incident (which had 3 straight losses 04:04/04:17/04:56 before the next win) for far less backtest cost, so N=3 is CONFIRMED over N=2
 
 int hBB20=INVALID_HANDLE,hBB4=INVALID_HANDLE,hStoch=INVALID_HANDLE;
 datetime last_m1_bar=0;

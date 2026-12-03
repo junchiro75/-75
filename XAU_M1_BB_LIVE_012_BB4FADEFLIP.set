@@ -45,4 +45,4 @@ ExtremeTrendTimeframe=1
 ExtremeTrendLookbackBars=5
 ExtremeTrendRatioThreshold=0.9
 UseLossStreakBreaker=true
-LossStreakCount=2
+LossStreakCount=3
