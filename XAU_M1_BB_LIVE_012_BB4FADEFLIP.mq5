@@ -156,7 +156,7 @@ CTrade trade;
 // own CSV log silently stopped writing (no file-write recovery existed
 // yet) and there was no quick way to confirm which build was actually
 // running.
-#define EA_BUILD_TAG "BUILD 2026-12-03-d (Stoch Experiment #3: UseStochAlwaysDirection, candleDir+70/30 fade/trend logic, no midpoint, untested)"
+#define EA_BUILD_TAG "BUILD 2026-12-03-e (Stoch Experiment #3 UseStochAlwaysDirection REJECTED: -15.4% total vs baseline)"
 
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
@@ -177,7 +177,7 @@ input double StochOverbought    = 70.0; // %K at or above this = overbought -> S
 input double StochOversold      = 30.0; // %K at or below this = oversold -> BUY bias (TEST, untested, user-specified logic)
 input bool   UseStochAndGate    = false; // Experiment #1: ADDITIONAL requirement on top of the existing body=fade/wick=trend direction -- skip the signal if Stochastic has a clear overbought/oversold reading that DISAGREES with the already-decided dir. If Stochastic is in the neutral zone, this gate does nothing (existing dir passes through unchanged, per user request) (TEST, untested, user-specified logic)
 input bool   UseStochOnlyDirection = false; // Experiment #2: once ANY BB4 touch fires (body OR wick, the touch-type distinction is IGNORED), direction is decided PURELY by Stochastic's overbought/oversold reading instead of body=fade/wick=trend. Falls back to the existing body=fade/wick=trend direction while Stochastic is in the neutral zone (per user request). Independent of UseStochAndGate and of UseBodyTouchTrend/UseBodyDeepPenetrationTrend -- test ONE experiment at a time (TEST, untested, user-specified logic)
-input bool   UseStochAlwaysDirection = false; // Experiment #3 (NEW 2026-12-03, per user request): body/wick touch-depth is IGNORED ENTIRELY (no UseBodyTouchTrend/UseBodyDeepPenetrationTrend check) -- direction is decided ONLY from candle direction + the existing StochOverbought(70)/StochOversold(30) inputs, NO midpoint/50 of any kind. BULL signal candle: %K>=StochOverbought -> overbought -> FADE (SELL); any other %K (even deep oversold) -> TREND (BUY), e.g. %K=62 or %K=40 both -> BUY, per user's own examples. BEAR signal candle: %K<=StochOversold -> oversold -> FADE (BUY); any other %K (even deep overbought) -> TREND (SELL). No neutral zone -- every touch gets a decision. Independent of the other Stoch/body experiments -- test ONE at a time (TEST, untested, user-specified logic)
+input bool   UseStochAlwaysDirection = false; // Experiment #3 (2026-12-03, per user request): body/wick touch-depth IGNORED ENTIRELY -- direction decided ONLY from candle direction + the existing StochOverbought(70)/StochOversold(30) inputs, no midpoint/50 of any kind. BULL candle: %K>=StochOverbought -> FADE (SELL), else -> TREND (BUY) however low %K is. BEAR candle: %K<=StochOversold -> FADE (BUY), else -> TREND (SELL) however high %K is. REJECTED 2026-12-03: worse than baseline in every one of the 4 periods -- 2025 $410.00->-$110.40, Q1 2026 $41,946.62->$36,785.77 (-12.3%), Apr-Oct 2026 $21,437.44->$17,231.54 (-19.6%), Nov 2026 $1,074.60->$955.20 (-11.1%); total $64,868.66->$54,862.11 (-15.4%)
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
