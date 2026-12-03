@@ -156,7 +156,7 @@ CTrade trade;
 // own CSV log silently stopped writing (no file-write recovery existed
 // yet) and there was no quick way to confirm which build was actually
 // running.
-#define EA_BUILD_TAG "BUILD 2026-12-03-a (Log() file-write auto-recovery + EA_BUILD_TAG added, ported from M3)"
+#define EA_BUILD_TAG "BUILD 2026-12-03-b (Avoid zone: extreme no-pullback trend ported from M3, untested on 012)"
 
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
@@ -206,6 +206,12 @@ input double TrailTPTriggerR    = 0.25; // Favorable R to arm the trailing TP --
 input double TrailTPDistanceR   = 0.01; // Distance maintained between price and the trailing SL once UseTrailingTP arms, in R (CONFIRMED, see header -- effectively dominated by MinCushionPointsTP for nearly all trades)
 input double MinCushionPointsStop = 20; // Floor under TrailStopDistanceR*R, in absolute points (CONFIRMED, see header)
 input double MinCushionPointsTP   = 16; // Floor under TrailTPDistanceR*R, in absolute points (CONFIRMED, see header)
+
+input group "=== Avoid zone: extreme no-pullback trend (NEW 2026-12-03, ported from XAU_M3_MATOUCHGRID_test.mq5's Avoid zone #5, per user request -- motivated by a live day (2026-12-03) where 4 stop-losses hit regardless of signal type (both FADE and TREND tags), all on the side AGAINST that day's prevailing one-directional move, same pattern M3 found in Q1 2026) ==="
+input bool   UseAvoidExtremeTrend          = false; // skip ANY entry (regardless of direction) if the recent |drift/range| ratio (see below) is at or above ExtremeTrendRatioThreshold -- a near-zero-pullback trend run. Starting from M3's own CONFIRMED values (D1/20/0.90) unchanged, untested on 012's M1 signal yet (TEST, untested, ported from M3)
+input ENUM_TIMEFRAMES ExtremeTrendTimeframe = PERIOD_D1; // timeframe the ratio is measured on (TEST, untested, ported from M3 where this is CONFIRMED)
+input int    ExtremeTrendLookbackBars      = 20;    // lookback window in ExtremeTrendTimeframe bars (TEST, untested, ported from M3 where this is CONFIRMED)
+input double ExtremeTrendRatioThreshold    = 0.90;  // |close[now]-close[N bars ago]| / (highest high - lowest low) over the window -- 1.0 = a dead-straight run with zero pullback, 0 = pure chop/no net progress (TEST, untested on 012, ported from M3's own CONFIRMED 0.90)
 
 int hBB20=INVALID_HANDLE,hBB4=INVALID_HANDLE,hStoch=INVALID_HANDLE;
 datetime last_m1_bar=0;
@@ -409,6 +415,28 @@ void CheckMAEProgress()
 }
 
 string TS(datetime t){ return TimeToString(t,TIME_DATE|TIME_MINUTES|TIME_SECONDS); }
+
+//+------------------------------------------------------------------+
+//| Avoid zone: extreme no-pullback trend (NEW 2026-12-03, ported     |
+//| verbatim from XAU_M3_MATOUCHGRID_test.mq5's InAvoidZoneExtremeTrend|
+//| -- see the input group comment above for why).                    |
+//+------------------------------------------------------------------+
+bool InAvoidZoneExtremeTrend()
+{
+   int idxHigh=iHighest(_Symbol,ExtremeTrendTimeframe,MODE_HIGH,ExtremeTrendLookbackBars,1);
+   int idxLow =iLowest (_Symbol,ExtremeTrendTimeframe,MODE_LOW, ExtremeTrendLookbackBars,1);
+   if(idxHigh<0 || idxLow<0) return false;
+   double hi=iHigh(_Symbol,ExtremeTrendTimeframe,idxHigh);
+   double lo=iLow(_Symbol,ExtremeTrendTimeframe,idxLow);
+   double rng=hi-lo;
+   if(rng<=0) return false;
+   double closeStart=iClose(_Symbol,ExtremeTrendTimeframe,ExtremeTrendLookbackBars);
+   double closeEnd  =iClose(_Symbol,ExtremeTrendTimeframe,1);
+   if(closeStart==0 || closeEnd==0) return false;
+   double drift=closeEnd-closeStart;
+   double ratio=drift/rng;
+   return (MathAbs(ratio)>=ExtremeTrendRatioThreshold);
+}
 
 void Log(string event,string detail="")
 {
@@ -688,6 +716,12 @@ void CheckNewM1Bar()
       return;
    }
 
+   if(UseAvoidExtremeTrend && InAvoidZoneExtremeTrend())
+   {
+      Log("SIGNAL_SKIPPED","Avoid zone: extreme no-pullback trend ("+EnumToString(ExtremeTrendTimeframe)+", |drift/range|>="+DoubleToString(ExtremeTrendRatioThreshold,2)+")");
+      return;
+   }
+
    Log("SIGNAL","BB4-only "+(candleDir==1?"BULL":"BEAR")+" candle | R="+DoubleToString(R,_Digits)+
        " | touch="+(bodyTouchBB4?"BODY":"WICK")+" | decided dir="+(dir==1?"BUY":"SELL")+" | "+tag);
    OpenTrade(dir,R,tag);
@@ -722,6 +756,8 @@ int OnInit()
        " | StochKPeriod="+IntegerToString(StochKPeriod)+" StochDPeriod="+IntegerToString(StochDPeriod)+" StochSlowing="+IntegerToString(StochSlowing)+
        " StochOverbought="+DoubleToString(StochOverbought,1)+" StochOversold="+DoubleToString(StochOversold,1)+
        " UseStochAndGate="+(UseStochAndGate?"true":"false")+" UseStochOnlyDirection="+(UseStochOnlyDirection?"true":"false")+
+       " | UseAvoidExtremeTrend="+(UseAvoidExtremeTrend?"true":"false")+" ExtremeTrendTimeframe="+EnumToString(ExtremeTrendTimeframe)+
+       " ExtremeTrendLookbackBars="+IntegerToString(ExtremeTrendLookbackBars)+" ExtremeTrendRatioThreshold="+DoubleToString(ExtremeTrendRatioThreshold,2)+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+
        " SkipHourEntryKST="+(SkipHourEntryKST?"true":"false")+
        " | SkipHourStartServer="+IntegerToString(SkipHourStartServer)+" SkipHourEndServer="+IntegerToString(SkipHourEndServer)+

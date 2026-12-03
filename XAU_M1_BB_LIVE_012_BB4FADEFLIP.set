@@ -38,3 +38,7 @@ TrailTPTriggerR=0.25
 TrailTPDistanceR=0.01
 MinCushionPointsStop=20
 MinCushionPointsTP=16
+UseAvoidExtremeTrend=false
+ExtremeTrendTimeframe=16408
+ExtremeTrendLookbackBars=20
+ExtremeTrendRatioThreshold=0.9
