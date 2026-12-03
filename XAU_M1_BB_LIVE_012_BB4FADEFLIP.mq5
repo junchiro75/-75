@@ -156,7 +156,7 @@ CTrade trade;
 // own CSV log silently stopped writing (no file-write recovery existed
 // yet) and there was no quick way to confirm which build was actually
 // running.
-#define EA_BUILD_TAG "BUILD 2026-12-03-g (Stoch Experiment #4 UseStochAlwaysAndGate REJECTED: -61.65% total, trade count collapsed)"
+#define EA_BUILD_TAG "BUILD 2026-12-03-h (CONFIRMED: UseAvoidExtremeTrend M1/5/0.90 + UseLossStreakBreaker 2-consecutive/server-day)"
 
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
@@ -210,10 +210,14 @@ input double MinCushionPointsStop = 20; // Floor under TrailStopDistanceR*R, in 
 input double MinCushionPointsTP   = 16; // Floor under TrailTPDistanceR*R, in absolute points (CONFIRMED, see header)
 
 input group "=== Avoid zone: extreme no-pullback trend (NEW 2026-12-03, ported from XAU_M3_MATOUCHGRID_test.mq5's Avoid zone #5, per user request -- motivated by a live day (2026-12-03) where 4 stop-losses hit regardless of signal type (both FADE and TREND tags), all on the side AGAINST that day's prevailing one-directional move, same pattern M3 found in Q1 2026) ==="
-input bool   UseAvoidExtremeTrend          = false; // skip ANY entry (regardless of direction) if the recent |drift/range| ratio (see below) is at or above ExtremeTrendRatioThreshold -- a near-zero-pullback trend run. Starting from M3's own CONFIRMED values (D1/20/0.90) unchanged, untested on 012's M1 signal yet (TEST, untested, ported from M3)
-input ENUM_TIMEFRAMES ExtremeTrendTimeframe = PERIOD_D1; // timeframe the ratio is measured on (TEST, untested, ported from M3 where this is CONFIRMED)
-input int    ExtremeTrendLookbackBars      = 20;    // lookback window in ExtremeTrendTimeframe bars (TEST, untested, ported from M3 where this is CONFIRMED)
-input double ExtremeTrendRatioThreshold    = 0.90;  // |close[now]-close[N bars ago]| / (highest high - lowest low) over the window -- 1.0 = a dead-straight run with zero pullback, 0 = pure chop/no net progress (TEST, untested on 012, ported from M3's own CONFIRMED 0.90)
+input bool   UseAvoidExtremeTrend          = true; // CONFIRMED 2026-12-03: skip ANY entry (regardless of direction) if the recent |drift/range| ratio (see below) is at or above ExtremeTrendRatioThreshold -- a near-zero-pullback trend run. M3's own D1/20/0.90 values (-4.4%) and H1/20/0.90 (-3.5%) were both REJECTED on 012 -- too coarse for 012's seconds-to-10-minute holding period (D1 can't see anything that happened intraday at all; H1's 20-hour window dilutes a 15-35 minute burst). Switching ExtremeTrendTimeframe to 012's own M1 and sweeping lookback 2/3/4/5/6/7/10/15/20/30 bars at threshold=0.90 found 5 bars as the clear local optimum (total $64,868.66->$63,961.66, -1.40%; neighbors 4min=-2.71%, 6min=-2.64% both worse). Holding lookback=5 and sweeping threshold 0.85/0.90/0.95/0.97/0.98 found diminishing backtest cost but also diminishing real trade-skip frequency as threshold rises (0.85=-3.18%/~131 skips per year, 0.90=-1.40%/~44/yr, 0.95=-0.165%/~10/yr, 0.97=-0.109%/~8/yr, 0.98=0.000%/0 skips in 23 months -- a complete no-op, i.e. zero actual protection despite the "best" backtest number). CONFIRMED at lookback=5/threshold=0.90 as the balance between real skip frequency (protection on days like 2026-12-03, which had 5 stop-losses in 3 separate intraday legs) and backtest cost (-1.40%); 0.95/0.97 fire too rarely (~monthly) to be trusted to catch a bad day, while 0.98 never fires at all.
+input ENUM_TIMEFRAMES ExtremeTrendTimeframe = PERIOD_M1; // CONFIRMED 2026-12-03: timeframe the ratio is measured on -- switched from M3's D1 to 012's own M1 (see UseAvoidExtremeTrend comment for the full D1/H1/M1 comparison)
+input int    ExtremeTrendLookbackBars      = 5;    // CONFIRMED 2026-12-03: lookback window in ExtremeTrendTimeframe bars -- 5 minutes is the local-optimum result of a 2/3/4/5/6/7/10/15/20/30-bar sweep at M1 (see UseAvoidExtremeTrend comment)
+input double ExtremeTrendRatioThreshold    = 0.90;  // CONFIRMED 2026-12-03: |close[now]-close[N bars ago]| / (highest high - lowest low) over the window -- 1.0 = a dead-straight run with zero pullback, 0 = pure chop/no net progress. 0.90 chosen over 0.95/0.97/0.98 specifically to keep real-world skip frequency high enough (~44/yr vs ~10, ~8, 0) to actually provide protection, accepting the larger backtest cost (see UseAvoidExtremeTrend comment)
+
+input group "=== Loss-streak circuit breaker (NEW 2026-12-03, per user request -- reactive backstop alongside UseAvoidExtremeTrend for days the predictive filter doesn't catch) ==="
+input bool   UseLossStreakBreaker = true; // CONFIRMED 2026-12-03: after LossStreakCount consecutive losing closed trades (own Magic/Symbol only, any winning trade in between resets the count to 0 -- no time window, since a real bad streak has no win in between anyway), block all new entries for the remainder of the current SERVER day. Resets automatically at the next server-time midnight (raw server time, no KST/DST conversion, same convention as SkipHourStartServer/EndServer) -- NOT a KST-day reset, per user's explicit correction (trading-time basis, not calendar-clock basis)
+input int    LossStreakCount      = 2;    // CONFIRMED 2026-12-03: number of consecutive losses that triggers the day-stop (user-specified)
 
 int hBB20=INVALID_HANDLE,hBB4=INVALID_HANDLE,hStoch=INVALID_HANDLE;
 datetime last_m1_bar=0;
@@ -231,6 +235,23 @@ bool     g_protectMoved[TRACK_SLOTS];
 double   g_trailStopLevel[TRACK_SLOTS];
 bool     g_trailTPArmed[TRACK_SLOTS];
 double   g_trailTPStopLevel[TRACK_SLOTS];
+
+int      g_consecLosses  = 0; // consecutive losing closed trades since the last win or server-day rollover
+datetime g_lossStreakDay = 0; // server-day (midnight) boundary g_consecLosses currently belongs to
+
+// Resets g_consecLosses whenever the server-time day has rolled over since the
+// last check -- raw server time, no KST/DST conversion (same convention as
+// SkipHourStartServer/EndServer). Must be called before both reading and
+// updating g_consecLosses so a stale count never leaks across server days.
+void CheckLossStreakDayRollover()
+{
+   datetime dayStart=(datetime)((TimeCurrent()/86400)*86400);
+   if(dayStart!=g_lossStreakDay)
+   {
+      g_lossStreakDay=dayStart;
+      g_consecLosses=0;
+   }
+}
 
 int FindTrackSlot(ulong ticket)
 {
@@ -526,6 +547,12 @@ int CountOurPositions()
 void OpenTrade(int dir,double R,string tag)
 {
    if(CountOurPositions()>0){ Log("ENTRY_SKIPPED","own-Magic position already exists"); return; }
+   CheckLossStreakDayRollover();
+   if(UseLossStreakBreaker && g_consecLosses>=LossStreakCount)
+   {
+      Log("ENTRY_SKIPPED","loss-streak breaker: "+IntegerToString(g_consecLosses)+" consecutive losses today (>="+IntegerToString(LossStreakCount)+") -- paused until next server day");
+      return;
+   }
    int kstHour=KST_Hour(TimeCurrent());
    bool inSkipHour=(kstHour>=SkipHourStartKST && kstHour<SkipHourEndKST);
    if(inSkipHour && SkipHourEntryKST)
@@ -804,6 +831,7 @@ int OnInit()
        " UseStochAlwaysDirection="+(UseStochAlwaysDirection?"true":"false")+" UseStochAlwaysAndGate="+(UseStochAlwaysAndGate?"true":"false")+
        " | UseAvoidExtremeTrend="+(UseAvoidExtremeTrend?"true":"false")+" ExtremeTrendTimeframe="+EnumToString(ExtremeTrendTimeframe)+
        " ExtremeTrendLookbackBars="+IntegerToString(ExtremeTrendLookbackBars)+" ExtremeTrendRatioThreshold="+DoubleToString(ExtremeTrendRatioThreshold,2)+
+       " | UseLossStreakBreaker="+(UseLossStreakBreaker?"true":"false")+" LossStreakCount="+IntegerToString(LossStreakCount)+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+
        " SkipHourEntryKST="+(SkipHourEntryKST?"true":"false")+
        " | SkipHourStartServer="+IntegerToString(SkipHourStartServer)+" SkipHourEndServer="+IntegerToString(SkipHourEndServer)+
@@ -862,7 +890,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
 
    double profit=SumPositionProfit(posId);
    string outcome=(profit>0?"WIN":"LOSS");
+
+   CheckLossStreakDayRollover();
+   if(profit>0) g_consecLosses=0; else g_consecLosses++;
+
    Log("MAE_OUTCOME","outcome="+outcome+" profit="+DoubleToString(profit,2)+
+       " consecLosses="+IntegerToString(g_consecLosses)+
        " timeMildMin="+DoubleToString(g_timeMildMin[i],1)+" timeDangerMin="+DoubleToString(g_timeDangerMin[i],1)+
        " protectTriggered="+(g_protectTriggered[i]?"true":"false")+
        " protectMoved="+(g_protectMoved[i]?"true":"false")+
