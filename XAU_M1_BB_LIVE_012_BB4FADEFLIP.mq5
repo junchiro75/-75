@@ -156,7 +156,7 @@ CTrade trade;
 // own CSV log silently stopped writing (no file-write recovery existed
 // yet) and there was no quick way to confirm which build was actually
 // running.
-#define EA_BUILD_TAG "BUILD 2026-12-03-e (Stoch Experiment #3 UseStochAlwaysDirection REJECTED: -15.4% total vs baseline)"
+#define EA_BUILD_TAG "BUILD 2026-12-03-f (Stoch Experiment #4: UseStochAlwaysAndGate added, untested)"
 
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
@@ -178,6 +178,7 @@ input double StochOversold      = 30.0; // %K at or below this = oversold -> BUY
 input bool   UseStochAndGate    = false; // Experiment #1: ADDITIONAL requirement on top of the existing body=fade/wick=trend direction -- skip the signal if Stochastic has a clear overbought/oversold reading that DISAGREES with the already-decided dir. If Stochastic is in the neutral zone, this gate does nothing (existing dir passes through unchanged, per user request). REJECTED 2026-12-03: all 4 periods worse, total $64,868.66->$50,983 (-21.4%), trade count also down 20-30%
 input bool   UseStochOnlyDirection = false; // Experiment #2: once ANY BB4 touch fires (body OR wick, the touch-type distinction is IGNORED), direction is decided PURELY by Stochastic's overbought/oversold reading instead of body=fade/wick=trend. Falls back to the existing body=fade/wick=trend direction while Stochastic is in the neutral zone (per user request). Independent of UseStochAndGate and of UseBodyTouchTrend/UseBodyDeepPenetrationTrend -- test ONE experiment at a time. REJECTED 2026-12-03: near-neutral but net worse, total $64,868.66->$63,523 (-2.1%); only Q1 2026 improved slightly (+2.6%), the other 3 periods worsened
 input bool   UseStochAlwaysDirection = false; // Experiment #3 (2026-12-03, per user request): body/wick touch-depth IGNORED ENTIRELY -- direction decided ONLY from candle direction + the existing StochOverbought(70)/StochOversold(30) inputs, no midpoint/50 of any kind. BULL candle: %K>=StochOverbought -> FADE (SELL), else -> TREND (BUY) however low %K is. BEAR candle: %K<=StochOversold -> FADE (BUY), else -> TREND (SELL) however high %K is. REJECTED 2026-12-03: worse than baseline in every one of the 4 periods -- 2025 $410.00->-$110.40, Q1 2026 $41,946.62->$36,785.77 (-12.3%), Apr-Oct 2026 $21,437.44->$17,231.54 (-19.6%), Nov 2026 $1,074.60->$955.20 (-11.1%); total $64,868.66->$54,862.11 (-15.4%)
+input bool   UseStochAlwaysAndGate = false; // Experiment #4 (NEW 2026-12-03, per user request): ADDITIONAL requirement on top of the existing body=fade/wick=trend direction (dir) -- using the SAME no-neutral, candle-direction-dependent Stochastic mapping as UseStochAlwaysDirection (BULL candle: %K>=StochOverbought -> stoch opinion SELL, else stoch opinion BUY; BEAR candle: %K<=StochOversold -> stoch opinion BUY, else stoch opinion SELL), skip the signal unless that stoch opinion EQUALS the already body/wick-decided dir. Unlike UseStochAndGate (Experiment #1), there is NO neutral pass-through -- every single touch's stoch opinion must actively agree or the trade is skipped. Independent of the other Stoch/body experiments -- test ONE at a time (TEST, untested, user-specified logic)
 input ulong  MagicNumber        = 95016122; // Magic number
 input int    MaxDeviationPts    = 50; // Max price deviation (points)
 input bool   EnableLiveOrders   = true; // Enable live orders
@@ -739,6 +740,27 @@ void CheckNewM1Bar()
       return;
    }
 
+   // Experiment #4 (NEW 2026-12-03): same ADDITIONAL-requirement idea as
+   // Experiment #1, but the Stochastic opinion here uses the NO-NEUTRAL,
+   // candle-direction-dependent mapping from Experiment #3 instead of the
+   // plain symmetric 70/30 reversal mapping -- every touch gets an opinion,
+   // never "neutral", so this gate always actively checks agreement.
+   if(UseStochAlwaysAndGate)
+   {
+      double kbufGate[1];
+      if(CopyBuffer(hStoch,0,1,1,kbufGate)==1)
+      {
+         int stochAlwaysDir=(candleDir==+1)
+            ? ((kbufGate[0]>=StochOverbought) ? -1 : +1)
+            : ((kbufGate[0]<=StochOversold) ? +1 : -1);
+         if(stochAlwaysDir!=dir)
+         {
+            Log("SIGNAL_SKIPPED","Stochastic(17,3,3) always-dir disagrees with body/wick decided dir="+(dir==1?"BUY":"SELL")+" -- UseStochAlwaysAndGate");
+            return;
+         }
+      }
+   }
+
    if(UseAvoidExtremeTrend && InAvoidZoneExtremeTrend())
    {
       Log("SIGNAL_SKIPPED","Avoid zone: extreme no-pullback trend ("+EnumToString(ExtremeTrendTimeframe)+", |drift/range|>="+DoubleToString(ExtremeTrendRatioThreshold,2)+")");
@@ -779,7 +801,7 @@ int OnInit()
        " | StochKPeriod="+IntegerToString(StochKPeriod)+" StochDPeriod="+IntegerToString(StochDPeriod)+" StochSlowing="+IntegerToString(StochSlowing)+
        " StochOverbought="+DoubleToString(StochOverbought,1)+" StochOversold="+DoubleToString(StochOversold,1)+
        " UseStochAndGate="+(UseStochAndGate?"true":"false")+" UseStochOnlyDirection="+(UseStochOnlyDirection?"true":"false")+
-       " UseStochAlwaysDirection="+(UseStochAlwaysDirection?"true":"false")+
+       " UseStochAlwaysDirection="+(UseStochAlwaysDirection?"true":"false")+" UseStochAlwaysAndGate="+(UseStochAlwaysAndGate?"true":"false")+
        " | UseAvoidExtremeTrend="+(UseAvoidExtremeTrend?"true":"false")+" ExtremeTrendTimeframe="+EnumToString(ExtremeTrendTimeframe)+
        " ExtremeTrendLookbackBars="+IntegerToString(ExtremeTrendLookbackBars)+" ExtremeTrendRatioThreshold="+DoubleToString(ExtremeTrendRatioThreshold,2)+
        " | SkipHourStartKST="+IntegerToString(SkipHourStartKST)+" SkipHourEndKST="+IntegerToString(SkipHourEndKST)+

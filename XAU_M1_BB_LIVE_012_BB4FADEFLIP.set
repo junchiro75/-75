@@ -16,6 +16,7 @@ StochOversold=30.0
 UseStochAndGate=false
 UseStochOnlyDirection=false
 UseStochAlwaysDirection=false
+UseStochAlwaysAndGate=false
 MagicNumber=95016122
 MaxDeviationPts=50
 EnableLiveOrders=true
