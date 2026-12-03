@@ -150,6 +150,14 @@
 #include <Trade/Trade.mqh>
 CTrade trade;
 
+// EA_BUILD_TAG (NEW 2026-12-03, ported from XAU_M3_MATOUCHGRID_test.mq5):
+// printed/alerted on every OnInit() so a stale/wrong-compile is always
+// visible on the chart -- added after a live-trading day where the EA's
+// own CSV log silently stopped writing (no file-write recovery existed
+// yet) and there was no quick way to confirm which build was actually
+// running.
+#define EA_BUILD_TAG "BUILD 2026-12-03-a (Log() file-write auto-recovery + EA_BUILD_TAG added, ported from M3)"
+
 input ENUM_TIMEFRAMES Timeframe = PERIOD_M1; // signal-candle timeframe
 input double Lots               = 0.1; // Lot size
 input double SL_R               = 1.75;  // Stop loss (R) (CONFIRMED, see header)
@@ -405,7 +413,35 @@ string TS(datetime t){ return TimeToString(t,TIME_DATE|TIME_MINUTES|TIME_SECONDS
 void Log(string event,string detail="")
 {
    Print("XAU_M1_BB_LIVE_012_BB4FADEFLIP | ",event," | ",detail);
-   if(f_log!=INVALID_HANDLE){ FileWrite(f_log,TS(TimeCurrent()),event,detail); FileFlush(f_log); }
+   if(f_log==INVALID_HANDLE)
+   {
+      f_log=FileOpen("XAU_M1_BB_LIVE_012_BB4FADEFLIP_LOG.csv",FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_SHARE_READ,',');
+      if(f_log!=INVALID_HANDLE)
+      {
+         FileSeek(f_log,0,SEEK_END);
+         Print("XAU_M1_BB_LIVE_012_BB4FADEFLIP | LOG_FILE_REOPENED | writing resumed");
+         Comment("");
+      }
+   }
+   if(f_log!=INVALID_HANDLE)
+   {
+      ResetLastError();
+      FileWrite(f_log,TS(TimeCurrent()),event,detail); // both FileWrite() and FileFlush() return void in MQL5
+      FileFlush(f_log);
+      int err=GetLastError();
+      if(err!=0)
+      {
+         Print("XAU_M1_BB_LIVE_012_BB4FADEFLIP | LOG_WRITE_FAIL | err=",err,
+               " -- closing handle, will retry reopen on next Log() call");
+         FileClose(f_log);
+         f_log=INVALID_HANDLE;
+         Comment("XAU_M1_BB_LIVE_012_BB4FADEFLIP: LOG FILE WRITE FAILED (err="+IntegerToString(err)+") -- trading continues, only file logging is affected. Will keep retrying.");
+      }
+   }
+   else
+   {
+      Comment("XAU_M1_BB_LIVE_012_BB4FADEFLIP: LOG FILE NOT OPEN -- check if XAU_M1_BB_LIVE_012_BB4FADEFLIP_LOG.csv is open in another program or set read-only. Trading continues; only file logging is affected. Will keep retrying.");
+   }
 }
 
 double MinStopDistance()
@@ -675,7 +711,10 @@ int OnInit()
    trade.SetDeviationInPoints(MaxDeviationPts);
    trade.SetTypeFillingBySymbol(_Symbol);
 
-   Log("START",string("TF=")+EnumToString(Timeframe)+" | SL_R="+DoubleToString(SL_R,2)+
+   Print("XAU_M1_BB_LIVE_012_BB4FADEFLIP | BUILD | ",EA_BUILD_TAG);
+   Alert("XAU_M1_BB_LIVE_012_BB4FADEFLIP loaded: ",EA_BUILD_TAG);
+
+   Log("START",string(EA_BUILD_TAG)+" | TF="+EnumToString(Timeframe)+" | SL_R="+DoubleToString(SL_R,2)+
        " | TP_R="+DoubleToString(TP_R,2)+" | BB4OnlyMinR_Points="+DoubleToString(BB4OnlyMinR_Points,1)+
        " | UseMaxRFilter="+(UseMaxRFilter?"true":"false")+" MaxR_Points="+DoubleToString(MaxR_Points,1)+
        " | UseBodyTouchTrend="+(UseBodyTouchTrend?"true":"false")+
