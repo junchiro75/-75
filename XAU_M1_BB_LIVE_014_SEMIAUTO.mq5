@@ -32,7 +32,7 @@
 #include <Trade\Trade.mqh>
 CTrade trade;
 
-#define EA_BUILD_TAG "BUILD 2026-12-06-a (initial semi-auto model: manual BUY/SELL buttons on double-BB signal, no initial SL, 0.5R trail-arm trigger/0.01R trail)"
+#define EA_BUILD_TAG "BUILD 2026-12-06-b (buttons always visible, blink+repeating sound alert while a signal is pending)"
 
 input ENUM_TIMEFRAMES Timeframe   = PERIOD_M1; // signal-candle timeframe
 input double Lots                = 0.1;  // Lot size
@@ -64,6 +64,14 @@ double   g_posBestPrice = 0;        // best (most favorable) price seen since en
 #define BTN_BUY  "SEMIAUTO_BTN_BUY"
 #define BTN_SELL "SEMIAUTO_BTN_SELL"
 #define BTN_LBL  "SEMIAUTO_LBL"
+
+#define CLR_BUY_IDLE    C'0,60,0'
+#define CLR_BUY_BRIGHT  clrLime
+#define CLR_SELL_IDLE   C'60,0,0'
+#define CLR_SELL_BRIGHT clrRed
+
+bool g_blinkOn=false;
+uint g_lastAlertMs=0;
 
 void Log(string event,string detail="")
 {
@@ -125,11 +133,12 @@ void CreateButtons()
       ObjectSetInteger(0,BTN_BUY,OBJPROP_YSIZE,40);
       ObjectSetString(0,BTN_BUY,OBJPROP_TEXT,"BUY");
       ObjectSetInteger(0,BTN_BUY,OBJPROP_COLOR,clrWhite);
-      ObjectSetInteger(0,BTN_BUY,OBJPROP_BGCOLOR,clrForestGreen);
+      ObjectSetInteger(0,BTN_BUY,OBJPROP_BGCOLOR,CLR_BUY_IDLE);
       ObjectSetInteger(0,BTN_BUY,OBJPROP_FONTSIZE,14);
       ObjectSetInteger(0,BTN_BUY,OBJPROP_SELECTABLE,false);
       ObjectSetInteger(0,BTN_BUY,OBJPROP_HIDDEN,true);
       ObjectSetInteger(0,BTN_BUY,OBJPROP_ZORDER,100);
+      ObjectSetInteger(0,BTN_BUY,OBJPROP_TIMEFRAMES,OBJ_ALL_PERIODS);
    }
    if(ObjectFind(0,BTN_SELL)<0)
    {
@@ -141,11 +150,12 @@ void CreateButtons()
       ObjectSetInteger(0,BTN_SELL,OBJPROP_YSIZE,40);
       ObjectSetString(0,BTN_SELL,OBJPROP_TEXT,"SELL");
       ObjectSetInteger(0,BTN_SELL,OBJPROP_COLOR,clrWhite);
-      ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,clrFireBrick);
+      ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,CLR_SELL_IDLE);
       ObjectSetInteger(0,BTN_SELL,OBJPROP_FONTSIZE,14);
       ObjectSetInteger(0,BTN_SELL,OBJPROP_SELECTABLE,false);
       ObjectSetInteger(0,BTN_SELL,OBJPROP_HIDDEN,true);
       ObjectSetInteger(0,BTN_SELL,OBJPROP_ZORDER,100);
+      ObjectSetInteger(0,BTN_SELL,OBJPROP_TIMEFRAMES,OBJ_ALL_PERIODS);
    }
    if(ObjectFind(0,BTN_LBL)<0)
    {
@@ -159,13 +169,23 @@ void CreateButtons()
    }
 }
 
-void ShowButtons(bool show)
+// Buttons are ALWAYS visible (idle colors when nothing is pending, so just
+// seeing them rendered confirms the EA is alive). SetButtonsArmedVisual
+// only changes their colors/label text/blink state; OnTimer() does the
+// actual blinking while armed.
+void SetButtonsArmedVisual(bool armed)
 {
-   ObjectSetInteger(0,BTN_BUY,OBJPROP_TIMEFRAMES,show?OBJ_ALL_PERIODS:OBJ_NO_PERIODS);
-   ObjectSetInteger(0,BTN_SELL,OBJPROP_TIMEFRAMES,show?OBJ_ALL_PERIODS:OBJ_NO_PERIODS);
-   ObjectSetInteger(0,BTN_LBL,OBJPROP_TIMEFRAMES,show?OBJ_ALL_PERIODS:OBJ_NO_PERIODS);
-   if(show)
-      ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"SIGNAL ARMED: "+(g_sigDir==1?"bull":"bear")+" candle touched both bands | R(body)="+DoubleToString(g_sigR,_Digits)+" | click BUY or SELL");
+   if(!armed)
+   {
+      g_blinkOn=false;
+      ObjectSetInteger(0,BTN_BUY,OBJPROP_BGCOLOR,CLR_BUY_IDLE);
+      ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,CLR_SELL_IDLE);
+      ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"014_SEMIAUTO: waiting for double-BB signal...");
+   }
+   else
+   {
+      ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"SIGNAL ARMED: "+(g_sigDir==1?"bull":"bear")+" candle touched both bands | R(body)="+DoubleToString(g_sigR,_Digits)+" | click BUY or SELL NOW");
+   }
    ChartRedraw(0);
 }
 
@@ -176,7 +196,7 @@ void ClearPendingSignal(string reason)
    g_sigDir=0;
    g_sigR=0;
    g_sigValidBar=0;
-   ShowButtons(false);
+   SetButtonsArmedVisual(false);
 }
 
 int OnInit()
@@ -191,7 +211,8 @@ int OnInit()
    trade.SetExpertMagicNumber(MagicNumber);
    trade.SetDeviationInPoints(MaxDeviationPts);
    CreateButtons();
-   ShowButtons(false);
+   SetButtonsArmedVisual(false);
+   EventSetMillisecondTimer(400);
    Print("XAU_M1_BB_LIVE_014_SEMIAUTO | BUILD | ",EA_BUILD_TAG);
    Alert("XAU_M1_BB_LIVE_014_SEMIAUTO loaded: ",EA_BUILD_TAG);
    Log("START",string(EA_BUILD_TAG)+" | TF="+EnumToString(Timeframe)+" | Lots="+DoubleToString(Lots,2)+
@@ -203,6 +224,7 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
    if(f_log!=INVALID_HANDLE){ FileFlush(f_log); FileClose(f_log); }
    if(hBB20!=INVALID_HANDLE) IndicatorRelease(hBB20);
    if(hBB4!=INVALID_HANDLE)  IndicatorRelease(hBB4);
@@ -235,7 +257,10 @@ void CheckForSignal()
    g_sigValidBar=iTime(_Symbol,Timeframe,0); // the bar that is about to start is the ONE valid bar
    Log("SIGNAL_ARMED","dir="+(sigdir==1?"BULL":"BEAR")+" R(body)="+DoubleToString(g_sigR,_Digits)+
        " validBar="+TimeToString(g_sigValidBar,TIME_DATE|TIME_MINUTES));
-   ShowButtons(true);
+   SetButtonsArmedVisual(true);
+   PlaySound("alert2.wav");
+   Alert("014_SEMIAUTO: double-BB signal (",sigdir==1?"BULL":"BEAR",") -- click BUY or SELL within this bar");
+   g_lastAlertMs=GetTickCount();
 }
 
 void CheckNewM1Bar()
@@ -370,6 +395,23 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    Log("POSITION_CLOSED","outcome="+(profit>0?"WIN":"LOSS")+" profit="+DoubleToString(profit,2)+
        " wasArmed="+(g_posArmed?"true":"false"));
    g_posTicket=0; g_posDir=0; g_posEntry=0; g_posR=0; g_posArmed=false; g_posBestPrice=0;
+}
+
+// Blinks the buttons between idle and bright colors while a signal is
+// pending, and repeats the sound alert every ~3s so a brief step away from
+// the screen doesn't mean missing the one valid bar.
+void OnTimer()
+{
+   if(!g_sigPending) return;
+   g_blinkOn=!g_blinkOn;
+   ObjectSetInteger(0,BTN_BUY, OBJPROP_BGCOLOR,g_blinkOn?CLR_BUY_BRIGHT:CLR_BUY_IDLE);
+   ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,g_blinkOn?CLR_SELL_BRIGHT:CLR_SELL_IDLE);
+   ChartRedraw(0);
+   if(GetTickCount()-g_lastAlertMs>=3000)
+   {
+      PlaySound("alert2.wav");
+      g_lastAlertMs=GetTickCount();
+   }
 }
 
 void OnTick()
