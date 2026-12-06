@@ -1,0 +1,7 @@
+Timeframe=1
+Lots=0.1
+TrailArmR=0.5
+TrailDistanceR=0.01
+MagicNumber=95016140
+MaxDeviationPts=50
+EnableLiveOrders=true
