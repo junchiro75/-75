@@ -32,7 +32,7 @@
 #include <Trade\Trade.mqh>
 CTrade trade;
 
-#define EA_BUILD_TAG "BUILD 2026-12-07-a (fix: orphan-position adoption after EA restart loses in-memory state -- R now embedded in trade comment; broker min-stop-distance floor added to PositionModify)"
+#define EA_BUILD_TAG "BUILD 2026-12-07-b (blink/sound still stop after one bar, but the signal itself now stays clickable anytime afterward until replaced or traded)"
 
 input ENUM_TIMEFRAMES Timeframe   = PERIOD_M1; // signal-candle timeframe
 input double Lots                = 0.1;  // Lot size
@@ -46,12 +46,17 @@ int hBB20=INVALID_HANDLE, hBB4=INVALID_HANDLE;
 datetime last_m1_bar=0;
 int f_log=INVALID_HANDLE;
 
-// Pending-signal state: set when a double-BB touch closes, cleared when
-// either a position is opened from it or the one valid bar passes unclicked.
+// Pending-signal state: set when a double-BB touch closes. g_sigPending
+// controls whether a click can still open a trade from it -- per user
+// request (2026-12-07), this now stays true indefinitely (click anytime),
+// cleared only when a trade opens from it or a NEWER signal replaces it.
+// g_sigAlerting controls ONLY the blink/sound -- that still stops after the
+// one bar immediately following the signal candle, same as before.
 bool     g_sigPending   = false;
+bool     g_sigAlerting  = false;
 int      g_sigDir       = 0;        // candle direction of the signal candle itself (+1 bull, -1 bear) -- informational only, NOT auto-traded
 double   g_sigR         = 0;        // signal candle's body size (price points), frozen at signal time
-datetime g_sigValidBar  = 0;        // open time of the ONE bar during which the buttons are live
+datetime g_sigValidBar  = 0;        // open time of the ONE bar during which the buttons blink/alert
 
 // Open-position tracking (single position at a time, like the rest of this project)
 ulong    g_posTicket    = 0;
@@ -170,33 +175,60 @@ void CreateButtons()
 }
 
 // Buttons are ALWAYS visible (idle colors when nothing is pending, so just
-// seeing them rendered confirms the EA is alive). SetButtonsArmedVisual
-// only changes their colors/label text/blink state; OnTimer() does the
-// actual blinking while armed.
-void SetButtonsArmedVisual(bool armed)
+// seeing them rendered confirms the EA is alive). Three visual states:
+// IDLE (no signal at all), ALERTING (within the one valid bar -- OnTimer()
+// blinks it), HELD (bar passed but signal still clickable -- per user
+// request, 2026-12-07 -- steady color, no blink/sound, but a click still
+// opens a trade using the stored R/dir).
+#define VIS_IDLE     0
+#define VIS_ALERTING 1
+#define VIS_HELD     2
+
+void SetButtonsVisual(int state)
 {
-   if(!armed)
+   if(state==VIS_IDLE)
    {
       g_blinkOn=false;
       ObjectSetInteger(0,BTN_BUY,OBJPROP_BGCOLOR,CLR_BUY_IDLE);
       ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,CLR_SELL_IDLE);
       ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"014_SEMIAUTO: waiting for double-BB signal...");
    }
-   else
+   else if(state==VIS_HELD)
+   {
+      g_blinkOn=false;
+      ObjectSetInteger(0,BTN_BUY,OBJPROP_BGCOLOR,clrDarkGoldenrod);
+      ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,clrDarkGoldenrod);
+      ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"SIGNAL HELD (no more blink/alarm, still clickable anytime): "+
+          (g_sigDir==1?"bull":"bear")+" R(body)="+DoubleToString(g_sigR,_Digits));
+   }
+   else // VIS_ALERTING
    {
       ObjectSetString(0,BTN_LBL,OBJPROP_TEXT,"SIGNAL ARMED: "+(g_sigDir==1?"bull":"bear")+" candle touched both bands | R(body)="+DoubleToString(g_sigR,_Digits)+" | click BUY or SELL NOW");
    }
    ChartRedraw(0);
 }
 
+// Stops the blink/sound only -- the signal itself (R/dir) stays usable for
+// a click at any later time, per user request. Called when the one valid
+// bar ends without a click.
+void StopAlerting(string reason)
+{
+   if(g_sigAlerting) Log("ALERT_STOPPED",reason+" -- signal itself still held and clickable");
+   g_sigAlerting=false;
+   SetButtonsVisual(VIS_HELD);
+}
+
+// Fully clears the signal -- called when a trade opens from it, a dry-run
+// click consumes it, or (see CheckForSignal) a newer signal replaces it.
 void ClearPendingSignal(string reason)
 {
-   if(g_sigPending) Log("SIGNAL_EXPIRED",reason);
+   if(g_sigPending) Log("SIGNAL_CLEARED",reason);
    g_sigPending=false;
+   g_sigAlerting=false;
    g_sigDir=0;
    g_sigR=0;
    g_sigValidBar=0;
-   SetButtonsArmedVisual(false);
+   SetButtonsVisual(VIS_IDLE);
 }
 
 int OnInit()
@@ -211,7 +243,7 @@ int OnInit()
    trade.SetExpertMagicNumber(MagicNumber);
    trade.SetDeviationInPoints(MaxDeviationPts);
    CreateButtons();
-   SetButtonsArmedVisual(false);
+   SetButtonsVisual(VIS_IDLE);
    EventSetMillisecondTimer(400);
    Print("XAU_M1_BB_LIVE_014_SEMIAUTO | BUILD | ",EA_BUILD_TAG);
    Alert("XAU_M1_BB_LIVE_014_SEMIAUTO loaded: ",EA_BUILD_TAG);
@@ -251,15 +283,23 @@ void CheckForSignal()
    else if(c<o && l<=lo20[0] && l<=lo4[0]) sigdir=-1;
    if(sigdir==0) return;
 
+   // A newer signal always replaces whatever was held (same "latest signal
+   // wins" convention as 006's LatestSignalOnly) -- if one was already
+   // pending unclicked, it's gone now, replaced by this one.
+   if(g_sigPending)
+      Log("SIGNAL_REPLACED","old dir="+(g_sigDir==1?"BULL":"BEAR")+" R="+DoubleToString(g_sigR,_Digits)+
+          " discarded, never clicked -- new dir="+(sigdir==1?"BULL":"BEAR"));
+
    g_sigPending=true;
+   g_sigAlerting=true;
    g_sigDir=sigdir;
    g_sigR=MathAbs(c-o);
-   g_sigValidBar=iTime(_Symbol,Timeframe,0); // the bar that is about to start is the ONE valid bar
+   g_sigValidBar=iTime(_Symbol,Timeframe,0); // the bar that is about to start is the ONE valid bar for blink/sound
    Log("SIGNAL_ARMED","dir="+(sigdir==1?"BULL":"BEAR")+" R(body)="+DoubleToString(g_sigR,_Digits)+
        " validBar="+TimeToString(g_sigValidBar,TIME_DATE|TIME_MINUTES));
-   SetButtonsArmedVisual(true);
+   SetButtonsVisual(VIS_ALERTING);
    PlaySound("alert2.wav");
-   Alert("014_SEMIAUTO: double-BB signal (",sigdir==1?"BULL":"BEAR",") -- click BUY or SELL within this bar");
+   Alert("014_SEMIAUTO: double-BB signal (",sigdir==1?"BULL":"BEAR",") -- click BUY or SELL (still clickable even after this bar)");
    g_lastAlertMs=GetTickCount();
 }
 
@@ -271,10 +311,12 @@ void CheckNewM1Bar()
    last_m1_bar=t;
    if(firstCall) return;
 
-   // If a signal was pending, its one valid bar has just ended (we're now on
-   // the bar AFTER it) -- expire it before checking for a fresh signal.
-   if(g_sigPending && t!=g_sigValidBar)
-      ClearPendingSignal("valid bar closed without a click");
+   // If a signal is still alerting, its one valid bar has just ended (we're
+   // now on the bar AFTER it) -- stop the blink/sound, but per user request
+   // the signal itself stays held and clickable (StopAlerting does NOT
+   // clear g_sigPending).
+   if(g_sigAlerting && t!=g_sigValidBar)
+      StopAlerting("valid bar closed without a click");
 
    if(CountOurPositions()==0)
       CheckForSignal();
@@ -463,7 +505,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
 // the screen doesn't mean missing the one valid bar.
 void OnTimer()
 {
-   if(!g_sigPending) return;
+   if(!g_sigAlerting) return;
    g_blinkOn=!g_blinkOn;
    ObjectSetInteger(0,BTN_BUY, OBJPROP_BGCOLOR,g_blinkOn?CLR_BUY_BRIGHT:CLR_BUY_IDLE);
    ObjectSetInteger(0,BTN_SELL,OBJPROP_BGCOLOR,g_blinkOn?CLR_SELL_BRIGHT:CLR_SELL_IDLE);
