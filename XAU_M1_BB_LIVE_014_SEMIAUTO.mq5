@@ -32,7 +32,7 @@
 #include <Trade\Trade.mqh>
 CTrade trade;
 
-#define EA_BUILD_TAG "BUILD 2026-12-06-b (buttons always visible, blink+repeating sound alert while a signal is pending)"
+#define EA_BUILD_TAG "BUILD 2026-12-07-a (fix: orphan-position adoption after EA restart loses in-memory state -- R now embedded in trade comment; broker min-stop-distance floor added to PositionModify)"
 
 input ENUM_TIMEFRAMES Timeframe   = PERIOD_M1; // signal-candle timeframe
 input double Lots                = 0.1;  // Lot size
@@ -295,8 +295,13 @@ void OpenFromSignal(int dir)
       return;
    }
 
-   bool ok=(dir==+1 ? trade.Buy(Lots,_Symbol,0.0,0.0,0.0,"M1_SEMIAUTO_"+(g_sigDir==1?"BULL":"BEAR"))
-                     : trade.Sell(Lots,_Symbol,0.0,0.0,0.0,"M1_SEMIAUTO_"+(g_sigDir==1?"BULL":"BEAR")));
+   // R is embedded in the comment (e.g. "SEMIAUTO_R12.34") because this model
+   // carries NO initial SL to reconstruct R from on an EA restart, unlike
+   // 012's AdoptOrphanPositions (which derives R from the still-present
+   // initial SL) -- see AdoptOrphanPosition() below.
+   string cmt="SEMIAUTO_R"+DoubleToString(g_sigR,2);
+   bool ok=(dir==+1 ? trade.Buy(Lots,_Symbol,0.0,0.0,0.0,cmt)
+                     : trade.Sell(Lots,_Symbol,0.0,0.0,0.0,cmt));
    if(!ok)
    {
       Log("ENTRY_FAIL",(dir==1?"BUY":"SELL")+" retcode="+IntegerToString(trade.ResultRetcode()));
@@ -342,16 +347,68 @@ void OnChartEvent(const int id,const long &lparam,const double &dparam,const str
    }
 }
 
+// Reconstructs in-memory state for an own-Magic/Symbol position found open
+// but currently untracked (g_posTicket==0) -- covers the EA losing its
+// global variables (recompile, reattach, timeframe/symbol change, terminal
+// restart) after a position opened but before it closed. Unlike 012's
+// AdoptOrphanPositions (which derives R from the still-present initial SL),
+// this model carries NO initial SL, so R is parsed back out of the
+// position's own comment instead (set at entry, see OpenFromSignal).
+void AdoptOrphanPosition()
+{
+   if(g_posTicket!=0) return;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong tk=PositionGetTicket(i);
+      if(tk==0 || !PositionSelectByTicket(tk)) continue;
+      if(PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC)!=MagicNumber) continue;
+
+      string cmt=PositionGetString(POSITION_COMMENT);
+      int p=StringFind(cmt,"_R");
+      double R=(p>=0) ? StringToDouble(StringSubstr(cmt,p+2)) : 0.0;
+      if(R<=0)
+      {
+         Log("ORPHAN_ADOPT_FAIL","ticket="+IntegerToString((long)tk)+" can't recover R from comment=\""+cmt+"\" -- this position will NOT be managed (no trailing possible without R). Close it manually if needed.");
+         continue;
+      }
+
+      g_posTicket=tk;
+      g_posDir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)?1:-1;
+      g_posEntry=PositionGetDouble(POSITION_PRICE_OPEN);
+      g_posR=R;
+      double curSL=PositionGetDouble(POSITION_SL);
+      g_posArmed=(curSL!=0.0);
+      MqlTick q; SymbolInfoTick(_Symbol,q);
+      g_posBestPrice=g_posArmed ? (g_posDir==+1?q.bid:q.ask) : g_posEntry;
+      Log("ORPHAN_ADOPTED","ticket="+IntegerToString((long)tk)+" dir="+(g_posDir==1?"BUY":"SELL")+
+          " entry="+DoubleToString(g_posEntry,_Digits)+" R="+DoubleToString(R,_Digits)+
+          " armed="+(g_posArmed?"true":"false")+" (was previously untracked -- EA state was lost and just recovered)");
+      return;
+   }
+}
+
+// Floor under the trail distance so PositionModify can't silently fail by
+// requesting an SL closer than the broker's own minimum stop/freeze level.
+double MinStopDistancePrice()
+{
+   long stopLevel=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL);
+   long freezeLevel=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+   return MathMax(stopLevel,freezeLevel)*_Point;
+}
+
 // Continuously manages the one open position: no action at all until
 // favorable excursion reaches TrailArmR*R, then trails the SL at
 // TrailDistanceR*R behind the best price seen (ratchet, never loosens).
 void ManageOpenPosition()
 {
+   AdoptOrphanPosition();
    if(g_posTicket==0 || !PositionSelectByTicket(g_posTicket)){ g_posTicket=0; return; }
 
    MqlTick q; if(!SymbolInfoTick(_Symbol,q)) return;
    double cur=(g_posDir==+1 ? q.bid : q.ask); // the side that determines OUR closing price
    double favR=(g_posDir==+1 ? (cur-g_posEntry) : (g_posEntry-cur))/g_posR;
+   double minDist=MinStopDistancePrice();
 
    if(!g_posArmed)
    {
@@ -359,11 +416,14 @@ void ManageOpenPosition()
       {
          g_posArmed=true;
          g_posBestPrice=cur;
-         double sl=cur-g_posDir*TrailDistanceR*g_posR;
+         double dist=MathMax(TrailDistanceR*g_posR,minDist);
+         double sl=cur-g_posDir*dist;
          if(trade.PositionModify(g_posTicket,sl,0.0))
-            Log("TRAIL_ARMED","favR="+DoubleToString(favR,3)+" best="+DoubleToString(cur,_Digits)+" sl="+DoubleToString(sl,_Digits));
+            Log("TRAIL_ARMED","favR="+DoubleToString(favR,3)+" best="+DoubleToString(cur,_Digits)+" sl="+DoubleToString(sl,_Digits)+
+                (dist>TrailDistanceR*g_posR?" (floored by broker min-stop-distance)":""));
          else
-            Log("TRAIL_ARM_FAIL","retcode="+IntegerToString(trade.ResultRetcode()));
+            Log("TRAIL_ARM_FAIL","retcode="+IntegerToString(trade.ResultRetcode())+" attemptedSL="+DoubleToString(sl,_Digits)+
+                " minStopDistance="+DoubleToString(minDist,_Digits));
       }
       return;
    }
@@ -371,7 +431,8 @@ void ManageOpenPosition()
    bool improved=(g_posDir==+1 ? (cur>g_posBestPrice) : (cur<g_posBestPrice));
    if(!improved) return;
    g_posBestPrice=cur;
-   double newSL=cur-g_posDir*TrailDistanceR*g_posR;
+   double dist2=MathMax(TrailDistanceR*g_posR,minDist);
+   double newSL=cur-g_posDir*dist2;
    double curSL=PositionGetDouble(POSITION_SL);
    bool slImproves=(curSL==0.0) || (g_posDir==+1 ? (newSL>curSL) : (newSL<curSL));
    if(slImproves)
