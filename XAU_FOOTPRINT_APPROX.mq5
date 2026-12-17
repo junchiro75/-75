@@ -128,7 +128,7 @@ bool ComputeAndDrawBar(datetime barTime,datetime rangeStart,datetime rangeEnd,do
 
       double rowPrice=rowMin+r*rowStep;
       string nm=OBJ_PREFIX+(string)(long)barTime+"_"+(string)r;
-      datetime txtTime=barTime+(long)(PeriodSeconds()*0.15); // nudge into the bar body so it doesn't sit on the open
+      datetime txtTime=(datetime)(barTime+(long)(PeriodSeconds()*0.15)); // nudge into the bar body so it doesn't sit on the open
 
       if(ObjectFind(0,nm)<0)
          ObjectCreate(0,nm,OBJ_TEXT,0,txtTime,rowPrice);
@@ -149,13 +149,13 @@ bool ComputeAndDrawBar(datetime barTime,datetime rangeStart,datetime rangeEnd,do
    {
       string dnm=OBJ_PREFIX+(string)(long)barTime+"_DELTA";
       double delta=totalBuy-totalSell;
-      datetime txtTime=barTime+(long)(PeriodSeconds()*0.15);
+      datetime txtTime=(datetime)(barTime+(long)(PeriodSeconds()*0.15));
       double abovePrice=barHigh+rowStep*0.8;
       if(ObjectFind(0,dnm)<0)
          ObjectCreate(0,dnm,OBJ_TEXT,0,txtTime,abovePrice);
       else
          ObjectMove(0,dnm,0,txtTime,abovePrice);
-      ObjectSetString (0,dnm,OBJPROP_TEXT,"\u0394"+(delta>=0?"+":"")+DoubleToString(delta,0));
+      ObjectSetString (0,dnm,OBJPROP_TEXT,"D"+(delta>=0?"+":"")+DoubleToString(delta,0)); // "D" stands in for Delta -- MQL5 string literals don't support \u escapes
       ObjectSetInteger(0,dnm,OBJPROP_COLOR,ClrDelta);
       ObjectSetInteger(0,dnm,OBJPROP_FONTSIZE,FontSize+1);
       ObjectSetInteger(0,dnm,OBJPROP_ANCHOR,ANCHOR_LEFT);
