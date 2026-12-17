@@ -32,13 +32,13 @@
 #include <Trade\Trade.mqh>
 CTrade trade;
 
-#define EA_BUILD_TAG "BUILD 2026-12-07-b (blink/sound still stop after one bar, but the signal itself now stays clickable anytime afterward until replaced or traded)"
+#define EA_BUILD_TAG "BUILD 2026-12-17-a (log filename now includes MagicNumber, so multi-timeframe instances don't collide on the same log file -- distinct MagicNumber per instance still required for position tracking too)"
 
 input ENUM_TIMEFRAMES Timeframe   = PERIOD_M1; // signal-candle timeframe
 input double Lots                = 0.1;  // Lot size
 input double TrailArmR           = 0.5;  // Favorable R (signal-candle body multiples) at which the trailing SL first arms (TRIGGER, not a hard TP -- per user request)
 input double TrailDistanceR      = 0.01; // Distance maintained between the best price reached and the trailing SL, in R, once armed (per user request, matches 001/012/013's TrailTPDistanceR convention)
-input ulong  MagicNumber         = 95016140; // Magic number
+input ulong  MagicNumber         = 95016140; // Magic number -- MUST be set to a DIFFERENT value on each simultaneous instance of this EA (e.g. one on M1, one on M3): sharing a Magic number makes each instance see the other's open position as its own (blocks new signals) AND makes both write to the same log file (one locks the other out, "LOG FILE NOT OPEN" warning)
 input int    MaxDeviationPts     = 50;   // Max price deviation (points)
 input bool   EnableLiveOrders    = true; // Enable live orders
 
@@ -78,12 +78,20 @@ double   g_posBestPrice = 0;        // best (most favorable) price seen since en
 bool g_blinkOn=false;
 uint g_lastAlertMs=0;
 
+// Includes MagicNumber so two instances of this EA (e.g. one on M1, one on
+// M3, each with its own MagicNumber as required -- see the Timeframe input
+// comment) never collide on the same log file. Two instances sharing a
+// MagicNumber would also make each think the other's position is its own
+// (CountOurPositions() filters by Magic+Symbol), so a distinct MagicNumber
+// per instance is required regardless of logging.
+string LogFileName() { return "XAU_M1_BB_LIVE_014_SEMIAUTO_"+IntegerToString((long)MagicNumber)+"_LOG.csv"; }
+
 void Log(string event,string detail="")
 {
    Print("XAU_M1_BB_LIVE_014_SEMIAUTO | ",event," | ",detail);
    if(f_log==INVALID_HANDLE)
    {
-      f_log=FileOpen("XAU_M1_BB_LIVE_014_SEMIAUTO_LOG.csv",FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_SHARE_READ,',');
+      f_log=FileOpen(LogFileName(),FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_SHARE_READ,',');
       if(f_log!=INVALID_HANDLE)
       {
          FileSeek(f_log,0,SEEK_END);
@@ -108,7 +116,7 @@ void Log(string event,string detail="")
    }
    else
    {
-      Comment("XAU_M1_BB_LIVE_014_SEMIAUTO: LOG FILE NOT OPEN -- check if XAU_M1_BB_LIVE_014_SEMIAUTO_LOG.csv is open in another program or set read-only. Trading continues; only file logging is affected. Will keep retrying.");
+      Comment("XAU_M1_BB_LIVE_014_SEMIAUTO: LOG FILE NOT OPEN -- check if "+LogFileName()+" is open in another program or set read-only. Trading continues; only file logging is affected. Will keep retrying.");
    }
 }
 
